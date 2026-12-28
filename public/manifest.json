@@ -1,0 +1,11 @@
+{
+  "name": "Yaşayan Kasaba", "short_name": "Kasaba", "lang": "tr",
+  "description": "Sen bakmasan da yaşamaya devam eden küçük bir kasaba.",
+  "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#1c4a4a", "theme_color": "#1c4a4a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

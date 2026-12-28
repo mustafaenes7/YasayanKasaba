@@ -1,0 +1,13 @@
+# Yaşayan Kasaba
+
+Sen bakmasan da yaşayan 28 kişilik bir kasaba. Gerçek 1 saat, kasabada 1 gün.
+Uygulama kapalıyken geçen süre bir sonraki açılışta hesaplanır, bu yüzden sunucu gerekmez.
+
+- `public/sim.js`: simülasyon motoru. Ekrandan bağımsız, tohumlu rastgelelik; Node'da da çalışır.
+- `public/map.js`: canvas harita. `public/ui.js`: ekranlar ve kayıt.
+- `npm test`: motor testleri. `node test/denge.mjs 3`: 12 kasabanın 3 yıllık denge raporu.
+
+`public` içinde bir dosya değişince `public/sw.js` içindeki `VERSION` artırılmalı.
+Kayıt biçimini bozan değişikliklerde `sim.js` içindeki `VERSION` artırılmalı ve eski kayıt dönüştürülmeli.
+
+Yayın: Render, New > Blueprint ile bu repo. Sonraki her push otomatik yayınlanır.
