@@ -13,7 +13,7 @@ const INPUT_COST = 0.35;
 const MONEY_TARGET = 7000;
 
 // ---------- Rastgelelik ----------
-function rnd(w) {
+export function rnd(w) {
   w.rng = (w.rng + 0x6d2b79f5) | 0;
   let t = w.rng;
   t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -21,10 +21,10 @@ function rnd(w) {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 const range = (w, a, b) => a + rnd(w) * (b - a);
-const int = (w, a, b) => Math.floor(range(w, a, b + 1));
-const pick = (w, arr) => arr[Math.floor(rnd(w) * arr.length)];
-const chance = (w, p) => rnd(w) < p;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const int = (w, a, b) => Math.floor(range(w, a, b + 1));
+export const pick = (w, arr) => arr[Math.floor(rnd(w) * arr.length)];
+export const chance = (w, p) => rnd(w) < p;
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // Dünyanın durumunu değiştirmeyen sabit karma (günlük programlar, görünüş için)
 export function hash(...nums) {
@@ -109,12 +109,12 @@ export const isMarketDay = day => day % 7 === 6;
 
 const key = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 export const relOf = (w, a, b) => w.rel[key(a, b)] ?? { v: 0, s: '' };
-function relMut(w, a, b) { return (w.rel[key(a, b)] ??= { v: 0, s: '', d: w.day }); }
+export function relMut(w, a, b) { return (w.rel[key(a, b)] ??= { v: 0, s: '', d: w.day }); }
 
-const has = (p, t) => p.traits.includes(t);
+export const has = (p, t) => p.traits.includes(t);
 export const workersOf = (w, kind) => w.people.filter(p => p.job === kind && !p.boss);
 export const ownerOf = (w, kind) => w.people.find(p => p.job === kind && p.boss);
-const kin = (a, b) => a.fam === b.fam || a.partner === b.id || a.parents.includes(b.id) || b.parents.includes(a.id);
+export const kin = (a, b) => a.fam === b.fam || a.partner === b.id || a.parents.includes(b.id) || b.parents.includes(a.id);
 
 export function jobTitle(w, p) {
   if (!isAdult(p)) return 'Öğrenci';
@@ -136,6 +136,23 @@ export function relationsOf(w, id) {
   }
   return list.sort((x, y) => y.v - x.v);
 }
+
+// ---------- Oyuncu ----------
+export const MAX_ENERGY = 6, DAILY_ENERGY = 3;
+export const ORDERS = { calis: 'İşine bak', sosyal: 'İnsan içine karış', uzak: 'Beladan uzak dur' };
+export const mePerson = w => (w.me ? byId(w, w.me) : undefined);
+const isMe = (w, p) => p.id === w.me;
+
+export function addPlayer(w, o) {
+  const p = newPerson(w, { sex: o.sex, age: clamp(Math.round(o.age) || 28, 18, 70), surname: o.surname, home: emptiestHome(w) });
+  Object.assign(p, { name: o.name, traits: [...o.traits], look: o.look, money: 160, mood: 62 });
+  w.me = p.id;
+  w.player = { energy: DAILY_ENERGY, order: 'sosyal', talked: {}, deeds: {}, near: null, since: w.day };
+  remember(w, p, `${ek(w.name, 'e')} taşındı`);
+  report(w, Math.floor(w.clock), 7, 'yeni', `Kasabaya yeni biri geldi: ${full(p)}`, `${p.age} yaşında, tek bavulla indi. Meydandaki herkes dönüp baktı.`, [p], 'Otobüsten tek bavulla indi');
+  return p;
+}
+export const canPairTraits = (a, b) => a !== b && OPPOSITE[a] !== b;
 
 // ---------- Kuruluş ----------
 function newPerson(w, o = {}) {
@@ -203,12 +220,12 @@ export function createWorld(name, seed) {
 }
 
 // ---------- Olay kaydı ----------
-function report(w, hour, weight, kind, title, body, people, memory) {
+export function report(w, hour, weight, kind, title, body, people, memory) {
   const ids = people.map(p => p.id);
   w.news.push({ d: w.day, h: hour, w: weight, k: kind, t: title, b: body, p: ids });
   for (const p of people) remember(w, p, memory ?? title);
 }
-function remember(w, p, text) {
+export function remember(w, p, text) {
   p.mem.push({ d: w.day, t: text });
   if (p.mem.length > 14) p.mem.shift();
 }
@@ -234,6 +251,7 @@ function record(w) {
 
 // ---------- Bir gün ----------
 export function simulateDay(w) {
+  if (w.player) w.player.energy = Math.min(MAX_ENERGY, w.player.energy + DAILY_ENERGY);
   for (const s of w.shops) s.today = 0;
   stepWeather(w);
   stepExports(w);
@@ -329,6 +347,8 @@ function stepWages(w) {
     const draw = s.cash > 90 ? 6 + Math.min(24, (s.cash - 90) * 0.12) : s.cash > 15 ? 5 : 0;
     s.cash -= draw; o.money += draw;
   }
+  const me = mePerson(w);
+  if (me && w.player.order === 'calis') me.money += me.job ? 3 : 7; // fazla mesai ya da ufak tefek işler
   for (const p of w.people) {
     if (p.role && w.treasury > WAGE) { w.treasury -= WAGE; p.money += WAGE; }
     if (p.money > 600) { const t = (p.money - 600) * 0.004; p.money -= t; w.treasury += t; }
@@ -336,7 +356,7 @@ function stepWages(w) {
   }
 }
 
-function fire(w, p) { p.job = null; p.boss = false; p.role = null; p.idle = 0; }
+export function fire(w, p) { p.job = null; p.boss = false; p.role = null; p.idle = 0; }
 
 function stepBusinesses(w) {
   for (const s of w.shops) {
@@ -371,7 +391,7 @@ function stepBusinesses(w) {
     if (s.red > 11) { closeShop(w, s, o); continue; }
 
     if (s.cash > 170 && crew.length < k.max - 1 && chance(w, 0.2)) {
-      const seekers = w.people.filter(p => isAdult(p) && !p.job && relOf(w, o.id, p.id).v > -40);
+      const seekers = w.people.filter(p => isAdult(p) && !p.job && !isMe(w, p) && relOf(w, o.id, p.id).v > -40);
       if (seekers.length) {
         const p = seekers.sort((a, b) => relOf(w, o.id, b.id).v - relOf(w, o.id, a.id).v)[0];
         p.job = s.kind; p.idle = 0;
@@ -402,7 +422,7 @@ function closeShop(w, s, o) {
 function tryReopen(w, s) {
   const closed = w.day - s.closedDay;
   if (closed < 6) return;
-  const free = w.people.filter(p => isAdult(p) && !p.boss && !p.role);
+  const free = w.people.filter(p => isAdult(p) && !p.boss && !p.role && !isMe(w, p));
   let p = free.filter(x => x.money > (has(x, 'hirsli') || has(x, 'maceraci') ? 200 : 320)).sort((a, b) => b.money - a.money)[0];
   let body;
   if (p && chance(w, 0.12)) {
@@ -413,15 +433,19 @@ function tryReopen(w, s) {
     w.treasury -= 160;
     body = `Belediye kredi verdi, anahtarı ${full(p)} aldı.`;
   } else return;
+  openShop(w, s, p, body);
+}
+
+export function openShop(w, s, p, body) {
   const oldJob = p.job;
-  Object.assign(p, { job: s.kind, boss: true, idle: 0 });
+  Object.assign(p, { job: s.kind, boss: true, role: null, idle: 0 });
   Object.assign(s, { open: true, cash: 160, rep: int(w, 48, 68), red: 0 });
   p.mood = clamp(p.mood + 15, 0, 100);
   report(w, 10, 8, 'acilis', `${shopName(w, s.kind)} açıldı`, body + (oldJob ? ` Eski işi olan ${KINDS[oldJob].label.toLocaleLowerCase('tr')} arkasından el salladı.` : ''), [p]);
 }
 
 // ---------- İlişkiler ----------
-function changeRel(w, a, b, delta) {
+export function changeRel(w, a, b, delta) {
   const r = relMut(w, a.id, b.id);
   r.v = clamp(r.v + delta, -100, 100);
   if (r.s === 'es' || r.s === 'sevgili' || kin(a, b)) return r;
@@ -459,16 +483,20 @@ const FIGHTS = ['park yeri', 'ödenmeyen bir borç', 'tavla oyunu', 'bahçe sın
 function stepSocial(w) {
   const adults = w.people.filter(isAdult);
   for (const r of Object.values(w.rel)) if (!r.s) r.v *= 0.994;
+  const order = w.player?.order;
   for (const a of adults) {
-    const meets = has(a, 'dedikoducu') || has(a, 'sakaci') ? 2 : 1;
+    const me = isMe(w, a);
+    // Oyuncu yokken karakteri talimata göre yaşar; kavgacı biri talimatı pek dinlemez
+    const meets = me ? (order === 'sosyal' ? 2 : chance(w, 0.5) ? 1 : 0) : has(a, 'dedikoducu') || has(a, 'sakaci') ? 2 : 1;
     for (let i = 0; i < meets; i++) {
       const near = adults.filter(b => b !== a && (b.home === a.home || (a.job && b.job === a.job)));
       const b = near.length && chance(w, 0.4) ? pick(w, near) : pick(w, adults.filter(x => x !== a));
       if (!b) continue;
-      const mood = (a.mood + b.mood - 105) / 26;
+      const mine = me || isMe(w, b), careful = mine && order === 'uzak' && !has(mePerson(w), 'kavgaci');
+      const mood = (a.mood + b.mood - 105) / 26 + (me && order === 'sosyal' ? 1.2 : 0);
       const r = changeRel(w, a, b, compat(a, b) + mood + range(w, -5, 5.4) + (kin(a, b) ? 0.8 : 0));
 
-      if (r.v < -22 && chance(w, has(a, 'kavgaci') ? 0.07 : 0.018)) {
+      if (r.v < -22 && chance(w, (has(a, 'kavgaci') ? 0.07 : 0.018) * (careful ? 0.2 : 1))) {
         const why = pick(w, FIGHTS);
         w.stats.fights++;
         changeRel(w, a, b, -14);
@@ -481,12 +509,12 @@ function stepSocial(w) {
           changeRel(w, a, third, 10); changeRel(w, b, third, 10);
           report(w, 20, 6, 'barisma', `${a.name} ile ${b.name} barıştı`, `${third.name} ikisini aynı sofraya oturttu. İlk çayı ${a.name} doldurdu.`, [a, b, third], `${third.name}, ${a.name} ile ${ek(b.name, 'i')} barıştırdı`);
         }
-      } else if (r.v > 15 && b.money < 30 && a.money > 160 && !has(a, 'cimri') && chance(w, 0.12)) {
+      } else if (!me && r.v > 15 && b.money < 30 && a.money > 160 && !has(a, 'cimri') && chance(w, 0.12)) {
         const sum = int(w, 25, 70);
         a.money -= sum; b.money += sum;
         changeRel(w, a, b, 16);
         report(w, 13, 4, 'yardim', `${a.name}, ${ek(b.name, 'e')} el uzattı`, `Zor günler geçiren ${b.name} için ${sum} lira. "Lafı bile olmaz," dedi.`, [a, b], `${a.name}, ${ek(b.name, 'e')} ${sum} lira verdi`);
-      } else if (has(a, 'dedikoducu') && chance(w, 0.02)) {
+      } else if (has(a, 'dedikoducu') && !careful && chance(w, 0.02)) {
         const victim = pick(w, adults.filter(x => x !== a && x !== b && !kin(a, x)));
         if (victim) {
           changeRel(w, b, victim, -12); changeRel(w, a, victim, -10);
@@ -499,16 +527,33 @@ function stepSocial(w) {
   }
 }
 
-function marry(w, a, b, silent) {
+export function marry(w, a, b, silent) {
   a.partner = b.id; b.partner = a.id;
   Object.assign(relMut(w, a.id, b.id), { v: Math.max(relOf(w, a.id, b.id).v, silent ? int(w, 40, 90) : 85), s: 'es', d: w.day });
 }
 
-function emptiestHome(w) {
+export function emptiestHome(w) {
   const count = Array(14).fill(0);
   w.people.forEach(p => count[p.home]++);
   return count.indexOf(Math.min(...count));
 }
+
+export function wedding(w, a, b) {
+  marry(w, a, b);
+  const target = emptiestHome(w);
+  if (!w.people.some(p => p.home === target)) { a.home = target; b.home = target; } else b.home = a.home;
+  w.stats.weddings++;
+  for (const p of w.people) p.mood = clamp(p.mood + 5, 0, 100);
+  a.mood = b.mood = 95;
+  report(w, 19, 9, 'dugun', `${a.name} ile ${b.name} evlendi`, `Meydanda davullar gece yarısına kadar susmadı. ${full(a)} ve ${full(b)} yeni bir hayata başladı.`, [a, b], `${a.name} ve ${b.name} evlendi`);
+}
+export function startLove(w, a, c) {
+  a.partner = c.id; c.partner = a.id;
+  Object.assign(relMut(w, a.id, c.id), { s: 'sevgili', d: w.day, v: Math.max(65, relOf(w, a.id, c.id).v) });
+  a.mood = clamp(a.mood + 20, 0, 100); c.mood = clamp(c.mood + 20, 0, 100);
+  report(w, 21, 6, 'ask', `${a.name} ile ${c.name} el ele görüldü`, pick(w, ['Nehir kenarında uzun uzun yürüdüler.', 'Kahvehanede herkes sustu, onlar fark etmedi bile.', 'Kasabanın en iyi saklanan sırrı artık sır değil.']), [a, c], `${a.name} ve ${c.name} sevgili oldu`);
+}
+export const canLove = (a, b) => isAdult(a) && isAdult(b) && a.sex !== b.sex && !kin(a, b) && Math.abs(a.age - b.age) < 16;
 
 function stepRomance(w) {
   for (const a of w.people.filter(p => isAdult(p))) {
@@ -518,14 +563,8 @@ function stepRomance(w) {
       const r = relMut(w, a.id, b.id);
       r.v = clamp(r.v + (45 - r.v) * 0.012, -100, 100); // birlikte yaşamak bağı canlı tutar
       if (r.s === 'sevgili') {
-        if (r.v > 70 && w.day - r.d > 12 && chance(w, 0.06)) {
-          marry(w, a, b);
-          const target = emptiestHome(w);
-          if (!w.people.some(p => p.home === target)) { a.home = target; b.home = target; } else b.home = a.home;
-          w.stats.weddings++;
-          for (const p of w.people) p.mood = clamp(p.mood + 5, 0, 100);
-          a.mood = b.mood = 95;
-          report(w, 19, 9, 'dugun', `${a.name} ile ${b.name} evlendi`, `Meydanda davullar gece yarısına kadar susmadı. ${full(a)} ve ${full(b)} yeni bir hayata başladı.`, [a, b], `${a.name} ve ${b.name} evlendi`);
+        if (!isMe(w, a) && !isMe(w, b) && r.v > 70 && w.day - r.d > 12 && chance(w, 0.06)) {
+          wedding(w, a, b);
         } else if (r.v < 25) {
           a.partner = b.partner = null; r.s = ''; r.v = -10;
           a.mood -= 15; b.mood -= 15;
@@ -539,14 +578,10 @@ function stepRomance(w) {
       }
       continue;
     }
-    if (!chance(w, has(a, 'romantik') ? 0.12 : 0.05)) continue;
-    const c = w.people.filter(b => isAdult(b) && !b.partner && b.sex !== a.sex && !kin(a, b) && Math.abs(a.age - b.age) < 16 && relOf(w, a.id, b.id).v > 42)
+    if (isMe(w, a) || !chance(w, has(a, 'romantik') ? 0.12 : 0.05)) continue;
+    const c = w.people.filter(b => !b.partner && !isMe(w, b) && canLove(a, b) && relOf(w, a.id, b.id).v > 42)
       .sort((x, y) => relOf(w, a.id, y.id).v - relOf(w, a.id, x.id).v)[0];
-    if (!c) continue;
-    a.partner = c.id; c.partner = a.id;
-    Object.assign(relMut(w, a.id, c.id), { s: 'sevgili', d: w.day, v: 65 });
-    a.mood = clamp(a.mood + 20, 0, 100); c.mood = clamp(c.mood + 20, 0, 100);
-    report(w, 21, 6, 'ask', `${a.name} ile ${c.name} el ele görüldü`, pick(w, ['Nehir kenarında uzun uzun yürüdüler.', 'Kahvehanede herkes sustu, onlar fark etmedi bile.', 'Kasabanın en iyi saklanan sırrı artık sır değil.']), [a, c], `${a.name} ve ${c.name} sevgili oldu`);
+    if (c) startLove(w, a, c);
   }
 }
 
@@ -556,7 +591,7 @@ function stepIncidents(w) {
   const mayor = w.people.find(p => p.role === 'baskan');
   const guard = w.people.find(p => p.role === 'bekci');
 
-  const thief = adults.find(p => p.money < 8 && p.mood < 40 && (has(p, 'kavgaci') || has(p, 'maceraci') || has(p, 'hirsli')));
+  const thief = adults.find(p => !isMe(w, p) && p.money < 8 && p.mood < 40 && (has(p, 'kavgaci') || has(p, 'maceraci') || has(p, 'hirsli')));
   if (thief && chance(w, 0.06)) {
     const targets = w.shops.filter(s => s.open && !KINDS[s.kind].public && s.kind !== thief.job && s.cash > 60);
     const s = targets.length && pick(w, targets);
@@ -636,7 +671,7 @@ function removePerson(w, p) {
 
 function stepMigration(w) {
   const adults = w.people.filter(isAdult);
-  const sad = adults.find(p => (p.low > 24 || (p.idle > 45 && p.money < 25)) && !p.role);
+  const sad = adults.find(p => (p.low > 24 || (p.idle > 45 && p.money < 25)) && !p.role && !isMe(w, p) && (!p.partner || p.partner !== w.me));
   if (sad && adults.length > 17 && chance(w, 0.08)) {
     // Eş ve çocuklar birlikte gider; başkasının da çocuğuysa ve o kalıyorsa çocuk kalır
     const partner = sad.partner && relOf(w, sad.id, sad.partner).s === 'es' ? byId(w, sad.partner) : null;
@@ -698,7 +733,7 @@ function writeShorts(w) {
 function fillPublicRoles(w) {
   for (const role of Object.keys(PUBLIC_ROLES)) {
     if (w.people.some(p => p.role === role)) continue;
-    const c = w.people.filter(p => isAdult(p) && !p.boss && !p.role).sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) || b.mood - a.mood)[0];
+    const c = w.people.filter(p => isAdult(p) && !p.boss && !p.role && !isMe(w, p)).sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) || b.mood - a.mood)[0];
     if (!c) continue;
     Object.assign(c, { job: PUBLIC_ROLES[role][0], role, idle: 0 });
     report(w, 10, 5, 'gorev', `${full(c)} göreve başladı`, `Yeni unvanı: ${PUBLIC_ROLES[role][1].toLocaleLowerCase('tr')}.`, [c]);
@@ -736,5 +771,6 @@ export function digest(w, fromDay, limit = 6) {
 export function isValidWorld(w) {
   return !!w && w.version === VERSION && typeof w.name === 'string' && Array.isArray(w.people) && w.people.length > 0
     && Array.isArray(w.news) && Array.isArray(w.shops) && w.shops.length === Object.keys(KINDS).length
-    && Number.isFinite(w.day) && Number.isFinite(w.clock) && Number.isFinite(w.rng) && !!w.rel;
+    && Number.isFinite(w.day) && Number.isFinite(w.clock) && Number.isFinite(w.rng) && !!w.rel
+    && (!w.me || (!!mePerson(w) && !!w.player && !!w.player.talked && !!w.player.deeds));
 }

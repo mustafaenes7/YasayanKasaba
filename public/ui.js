@@ -1,4 +1,5 @@
 import * as sim from './sim.js';
+import * as talk from './talk.js';
 import { TownMap, PLACES, whereIs, lookOf } from './map.js';
 
 const KEY = 'yasayan-kasaba:v1';
@@ -31,6 +32,7 @@ function tick() {
   const now = Date.now(), diff = now - last;
   last = now;
   if (diff <= 0) return; // cihaz saati geri alınmış
+  if (sheet?.talk || sheet?.ear) { if (diff <= 30_000) return; closeSheet(); } // konuşurken zaman durur
   const away = diff > 30_000, from = w.day;
   const days = sim.advance(w, diff / sim.REAL_MS_PER_DAY * 24 * (away ? 1 : speed));
   if (!days) return;
@@ -55,6 +57,8 @@ function drawHud() {
   set('#town-name', w.name);
   set('#town-date', sim.dateText(w.day) + (sim.isMarketDay(w.day) ? ', pazar kuruldu' : ''));
   set('#town-clock', `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  const me = sim.mePerson(w);
+  set('#me-chip', me ? `${me.name}: ${w.player.energy} hamle` : 'Kasabaya taşın');
   set('#town-weather', w.weather === 'gunesli' && (w.clock < 6 || w.clock > 20.5) ? 'Açık gece' : WEATHER[w.weather]);
 }
 
@@ -71,7 +75,7 @@ function face(p, size = 44) {
     <circle cx="20" cy="24" r="1.5" fill="#26201d"/><circle cx="28" cy="24" r="1.5" fill="#26201d"/>
     <path d="${mouth}" fill="none" stroke="${k.beard ? '#fff' : '#7a3b30'}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 }
-const personRow = (p, extra = '') => `<button class="row" data-person="${p.id}">${face(p)}<span class="row-main"><b>${esc(sim.full(p))}</b><small>${esc(extra || sim.jobTitle(w, p))}</small></span><i class="mood" style="background:${moodColor(p.mood)}" title="${moodWord(p.mood)}"></i></button>`;
+const personRow = (p, extra = '') => `<button class="row" data-person="${p.id}">${face(p)}<span class="row-main"><b>${esc(sim.full(p))}</b><small>${esc((p.id === w.me ? 'Sen, ' : '') + (extra || sim.jobTitle(w, p)))}</small></span><i class="mood" style="background:${moodColor(p.mood)}" title="${moodWord(p.mood)}"></i></button>`;
 
 // ---------- Paneller ----------
 function refresh() {
@@ -81,7 +85,7 @@ function refresh() {
   if (tab === 'gazete') seenDay = w.day;
   $('#news-dot').hidden = seenDay >= w.day;
   const y = $('#panel').scrollTop;
-  $('#panel').innerHTML = tab === 'gazete' ? paper() : tab === 'halk' ? folk() : tab === 'kasaba' ? town() : '';
+  $('#panel').innerHTML = tab === 'gazete' ? paper() : tab === 'halk' ? folk() : tab === 'kasaba' ? town() : tab === 'ben' ? mine() : '';
   $('#panel').scrollTop = y;
   if (sheet) drawSheet();
 }
@@ -145,6 +149,109 @@ function town() {
 }
 
 // ---------- Ayrıntı ----------
+// Şu an birinin yanında duran kişi: kulak misafirliği için
+function companion(p) {
+  const at = whereIs(w, p);
+  if (at.hidden) return null;
+  return w.people.filter(o => o !== p && o.id !== w.me).map(o => ({ o, q: whereIs(w, o) }))
+    .filter(({ q }) => !q.hidden && Math.hypot(q.x - at.x, q.y - at.y) < 60)
+    .sort((a, b) => Math.hypot(a.q.x - at.x, a.q.y - at.y) - Math.hypot(b.q.x - at.x, b.q.y - at.y))[0]?.o ?? null;
+}
+const feeling = v => (v > 65 ? 'Seni çok seviyor' : v > 28 ? 'Seni seviyor' : v > 8 ? 'Sana ısınıyor' : v > -10 ? 'Seni pek tanımıyor' : v > -40 ? 'Senden hoşlanmıyor' : 'Sana düşman');
+
+function meActions(p) {
+  if (p.id === w.me) return '<button class="btn wide primary" data-act="me">Bana ait her şey</button>';
+  if (!w.me) return '<button class="btn wide primary" data-act="me">Konuşmak için kasabaya taşın</button>';
+  const block = talk.talkBlock(w, p), pal = companion(p), v = sim.relOf(w, w.me, p.id).v;
+  return `<p class="feeling">${feeling(v)}</p>
+    <button class="btn wide primary" data-talk="${p.id}" ${block ? 'disabled' : ''}>${esc(sim.ek(p.name, 'le'))} konuş</button>
+    ${block ? `<p class="lede why">${esc(block)}</p>` : ''}${block?.includes('uyuyor') ? '<button class="btn wide" data-act="sleep">Sabaha kadar uyu</button>' : ''}
+    ${pal ? `<button class="btn wide" data-ear="${p.id}-${pal.id}" ${talk.eavesdropBlock(w) ? 'disabled' : ''}>${esc(sim.ek(pal.name, 'le'))} ne konuşuyor, dinle</button>` : ''}`;
+}
+
+function drawTalk(el) {
+  const c = sheet.talk, p = sim.byId(w, c.who), me = sim.mePerson(w), v = sim.relOf(w, me.id, p.id).v;
+  el.innerHTML = `<div class="talk"><div class="who">${face(p, 60)}<div><h2>${esc(p.name)}</h2><p>${esc(sim.jobTitle(w, p))}, ${moodWord(p.mood).toLocaleLowerCase('tr')}</p><p class="now">${feeling(v)}</p></div></div>
+    <div class="log" role="log">${c.log.map(l => `<p class="${l.by}">${esc(l.t)}</p>`).join('')}</div>
+    <div class="options">${c.over ? '<button class="btn wide primary" data-act="endtalk">Yoluna devam et</button>'
+    : c.options.map((o, i) => `<button class="opt" data-opt="${i}" ${talk.canPick(w, o) ? '' : 'disabled'}><span>${esc(o.t)}</span>${o.cost ? `<small>${lira(o.cost)}${talk.canPick(w, o) ? '' : ', paran yetmiyor'}</small>` : ''}</button>`).join('')}</div></div>`;
+  el.scrollTop = el.scrollHeight;
+}
+function drawEar(el) {
+  const e = sheet.ear, a = sim.byId(w, e.a), b = sim.byId(w, e.b);
+  el.innerHTML = `<div class="talk"><h2>${esc(a.name)} ile ${esc(b.name)}</h2><p class="lede">${e.hushed ? 'Seni fark ettiler.' : 'Seni fark etmediler.'}</p>
+    <div class="log" role="log">${e.lines.map(([id, t]) => { const p = sim.byId(w, id); return `<div class="heard ${id === e.a ? '' : 'other'}">${face(p, 34)}<p class="npc"><b>${esc(p.name)}</b>${esc(t)}</p></div>`; }).join('')}</div>
+    <button class="btn wide primary" data-act="endtalk">Uzaklaş</button></div>`;
+}
+function beginTalk(id) {
+  const c = talk.startTalk(w, id);
+  if (!c) return refresh();
+  openSheet({ talk: c }); map.selected = id; save();
+}
+function pickOption(i) {
+  talk.choose(w, sheet.talk, i); save(); drawSheet();
+  $('#sheet .options button')?.focus({ preventScroll: true });
+}
+function beginEar(pair) {
+  const [a, b] = pair.split('-').map(Number), e = talk.eavesdrop(w, a, b);
+  if (e) { openSheet({ ear: e }); save(); }
+}
+
+// ---------- Ben ----------
+function mine() {
+  const me = sim.mePerson(w);
+  if (!me) return `<div class="pad"><h2>Sen de taşın</h2><p class="lede">${esc(w.name)} seni bekliyor. Kendi karakterinle insanlarla konuşur, iş bulur, dost ya da düşman edinirsin. Uygulama kapalıyken karakterin kendi hayatını sürdürür.</p><button class="btn wide primary" data-act="join">Karakterini oluştur</button></div>`;
+  const e = w.player.energy, rels = sim.relationsOf(w, me.id), empty = w.shops.filter(s => !s.open);
+  const near = w.people.filter(p => p !== me && !talk.talkBlock(w, p) && !whereIs(w, p).hidden).sort((a, b) => sim.relOf(w, me.id, b.id).v - sim.relOf(w, me.id, a.id).v);
+  const can = !me.boss && me.money >= talk.SHOP_PRICE && e > 1;
+  return `<div class="pad"><div class="who">${face(me, 68)}<div><h2>${esc(sim.full(me))}</h2><p>${me.age} yaşında, ${esc(sim.jobTitle(w, me).toLocaleLowerCase('tr'))}</p><p class="now">${esc(activity(me))}</p></div></div>
+    <dl class="facts"><div><dt>Hamle</dt><dd>${e}</dd></div><div><dt>Paran</dt><dd>${lira(me.money)}</dd></div><div><dt>Moralin</dt><dd>${Math.round(me.mood)}</dd></div></dl>
+    <p class="lede">Her kasaba günü ${sim.DAILY_ENERGY} hamle gelir, en çok ${sim.MAX_ENERGY} birikir. Konuşmak, dinlemek ve günlük iş birer hamle.</p>
+    <div class="actions"><button class="btn" data-act="gig" ${e ? '' : 'disabled'}>Günlük iş yap</button><button class="btn" data-act="sleep">Sabaha kadar uyu</button>${me.job && !me.boss ? '<button class="btn danger" data-act="quit">İşten ayrıl</button>' : ''}</div>
+    <h2>Sen yokken ne yapsın?</h2><div class="orders" role="group" aria-label="Karakterine talimat">${Object.entries(sim.ORDERS).map(([k, t]) => `<button data-order="${k}" aria-pressed="${w.player.order === k}">${t}</button>`).join('')}</div>
+    ${sim.has(me, 'kavgaci') ? '<p class="lede">Kavgacı biri olduğun için beladan uzak durma talimatını dinlemez.</p>' : ''}
+    ${empty.length ? `<h2>Sahipsiz dükkânlar</h2><div class="rows">${empty.map(s => `<div class="row"><span class="row-main"><b>${sim.KINDS[s.kind].label}</b><small>${talk.SHOP_PRICE} ₺ ve 2 hamle</small></span><button class="btn" data-buy="${s.kind}" ${can ? '' : 'disabled'}>Devral</button></div>`).join('')}</div>` : ''}
+    <h2>Şu an konuşabileceklerin</h2>${near.length ? `<div class="rows">${near.map(p => personRow(p)).join('')}</div>` : `<p class="lede">${e ? 'Dışarıda kimse yok. Halk sekmesinden evdekilere uğrayabilirsin.' : 'Bugünlük hamlen bitti.'}</p>`}
+    ${rels.length ? `<h2>Seninle araları</h2><div class="rows">${rels.filter(r => Math.abs(r.v) > 8).map(r => personRow(r.other, r.s === 'es' ? 'Eşin' : r.s === 'sevgili' ? 'Sevgilin' : feeling(r.v))).join('')}</div>` : ''}
+    <h2>Hatırladıkların</h2><ol class="annals">${[...me.mem].reverse().map(m => `<li><b>${esc(m.t)}</b><small>${sim.dateText(m.d)}</small></li>`).join('')}</ol></div>`;
+}
+
+function showJoin() {
+  const looks = Array.from({ length: 10 }, () => 1 + Math.floor(Math.random() * 1e9));
+  dialog.className = 'create'; dialog.dataset.locked = '';
+  dialog.innerHTML = `<form method="dialog" id="join-form"><h2>Otobüsten kim iniyor?</h2>
+    <div class="two"><div><label for="me-name">Adın</label><input id="me-name" maxlength="12" required autocomplete="off"></div><div><label for="me-surname">Soyadın</label><input id="me-surname" maxlength="14" required autocomplete="off"></div></div>
+    <div class="two"><div><label for="me-age">Yaşın</label><input id="me-age" type="number" min="18" max="70" value="28" required inputmode="numeric"></div>
+    <fieldset><legend>Cinsiyetin</legend><div class="chips"><label><input type="radio" name="sex" value="f" required><span>Kadın</span></label><label><input type="radio" name="sex" value="m"><span>Erkek</span></label></div></fieldset></div>
+    <fieldset><legend>Görünüşün</legend><div class="faces" id="me-faces"></div></fieldset>
+    <fieldset><legend>İki huyun</legend><div class="chips">${Object.entries(sim.TRAITS).map(([k, t]) => `<label><input type="checkbox" name="trait" value="${k}"><span>${t}</span></label>`).join('')}</div></fieldset>
+    <p class="warn" id="me-warn" role="alert" hidden></p>
+    <button class="btn wide primary">Kasabaya taşın</button><button type="button" class="btn wide" data-act="cancel">Şimdilik izleyeceğim</button></form>`;
+  const form = $('#join-form');
+  const faces = () => {
+    const now = form.look?.value, sex = form.sex.value || 'm', age = Number(form['me-age'].value) || 28;
+    $('#me-faces').innerHTML = looks.map((look, i) => `<label><input type="radio" name="look" value="${look}" ${String(look) === now || (!now && !i) ? 'checked' : ''} aria-label="Görünüş ${i + 1}">${face({ look, sex, age, mood: 62 }, 52)}</label>`).join('');
+  };
+  form.addEventListener('change', e => {
+    if (e.target.name === 'sex' || e.target.id === 'me-age') faces();
+    if (e.target.name === 'trait') {
+      const on = [...form.querySelectorAll('[name=trait]:checked')].map(x => x.value);
+      form.querySelectorAll('[name=trait]').forEach(x => (x.disabled = !x.checked && (on.length > 1 || on.some(t => !sim.canPairTraits(t, x.value)))));
+    }
+  });
+  faces();
+  if (!dialog.open) dialog.showModal();
+}
+function join() {
+  const f = $('#join-form'), name = $('#me-name').value.trim(), surname = $('#me-surname').value.trim(), warn = t => { $('#me-warn').textContent = t; $('#me-warn').hidden = false; };
+  const traits = [...f.querySelectorAll('[name=trait]:checked')].map(x => x.value);
+  if (!name || !surname) return warn('Adını ve soyadını yaz.');
+  if (traits.length !== 2) return warn('İki huy seçmelisin.');
+  if (w.people.some(p => p.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr'))) return warn(`Kasabada zaten bir ${name} var. Karışmasın diye başka bir ad seç.`);
+  sim.addPlayer(w, { name, surname, sex: f.sex.value, age: Number($('#me-age').value), look: Number(f.look.value), traits });
+  save(); dialog.close(); go('ben'); toast(`${sim.ek(w.name, 'e')} hoş geldin ${name}! İlk hamlen birine selam vermek olsun.`);
+}
+
 function openSheet(s) { sheet = s; map.selected = s.person ?? null; map.follow = false; drawSheet(); $('#sheet').scrollTop = 0; }
 function closeSheet() { sheet = null; map.selected = null; map.follow = false; $('#sheet').hidden = true; document.body.classList.remove('has-sheet'); }
 
@@ -160,6 +267,8 @@ function activity(p) {
 function drawSheet() {
   const el = $('#sheet'); el.hidden = false; document.body.classList.add('has-sheet');
   const close = '<button class="close" data-act="close" aria-label="Kapat">&times;</button>';
+  if (sheet.talk) return drawTalk(el);
+  if (sheet.ear) return drawEar(el);
   if (sheet.person) {
     const p = sim.byId(w, sheet.person), rels = sim.relationsOf(w, p.id);
     const partner = p.partner && sim.byId(w, p.partner);
@@ -170,6 +279,7 @@ function drawSheet() {
     el.innerHTML = `${close}<div class="who">${face(p, 68)}<div><h2>${esc(sim.full(p))}</h2><p>${p.age} yaşında, ${esc(sim.jobTitle(w, p).toLocaleLowerCase('tr'))}</p><p class="now">${esc(activity(p))}</p></div></div>
       <div class="meter"><span>${moodWord(p.mood)}</span><i><b style="width:${p.mood}%;background:${moodColor(p.mood)}"></b></i></div>
       <p class="tags">${p.traits.map(t => `<span>${sim.TRAITS[t]}</span>`).join('')}${sim.isAdult(p) ? `<span>${lira(p.money)}</span>` : ''}${partner ? `<span>${sim.relOf(w, p.id, partner.id).s === 'es' ? 'Evli' : `Sevgilisi ${esc(partner.name)}`}</span>` : ''}</p>
+      ${meActions(p)}
       <button class="btn wide" data-act="follow">Haritada takip et</button>
       ${group('Ailesi', family)}${group('Sevdikleri', others.filter(r => r.v > 35).slice(0, 5))}${group('Geçinemedikleri', others.filter(r => r.v < -28).reverse().slice(0, 5))}
       <h3>Hatırladıkları</h3>${p.mem.length ? `<ol class="annals">${[...p.mem].reverse().map(m => `<li><b>${esc(m.t)}</b><small>${sim.dateText(m.d)}</small></li>`).join('')}</ol>` : '<p class="lede">Henüz anlatacak bir şeyi yok.</p>'}`;
@@ -194,11 +304,12 @@ function toast(text) {
 }
 
 function showDigest(from, days) {
-  const top = sim.digest(w, from, 4);
+  const top = sim.digest(w, from, 4), mem = (sim.mePerson(w)?.mem ?? []).filter(m => m.d >= from).slice(-3);
   if (dialog.open) dialog.close();
   dialog.className = 'paper';
   dialog.innerHTML = `<h2 class="masthead">Sen yokken</h2><p class="dateline"><span>${days} gün geçti</span><span>${sim.dateText(w.day)}</span></p>
     ${top.length ? top.map((n, i) => story({ ...n, p: [] }, i === 0)).join('') : '<article class="story lead"><h3>Pek bir şey olmadı</h3><p>Kasaba seni sakin karşılıyor.</p></article>'}
+    ${mem.length ? `<aside class="ads"><h4>Bu arada sen</h4>${mem.map(m => `<p>${esc(m.t)}</p>`).join('')}</aside>` : ''}
     <button class="btn wide primary" data-act="enter">Kasabaya gir</button>`;
   dialog.showModal(); dialog.scrollTop = 0;
 }
@@ -235,6 +346,11 @@ function exportTown() {
 const ACTIONS = {
   close: closeSheet, export: exportTown, import: () => $('#import-file').click(), new: () => showCreate(true),
   cancel: () => dialog.close(), enter: () => dialog.close(),
+  me: () => { if (w.me) go('ben'); else showJoin(); }, join: showJoin,
+  endtalk: () => { closeSheet(); refresh(); },
+  gig: () => { const t = talk.gig(w); if (t) toast(t); save(); refresh(); },
+  quit: () => { if (confirm('İşinden ayrılmak istediğine emin misin?')) { talk.quitJob(w); save(); refresh(); } },
+  sleep: () => { sim.advance(w, (w.clock < 7.5 ? 8 : 32) - w.clock); save(); refresh(); toast('Günaydın! Yeni bir gün başladı.'); },
   follow: () => {
     const p = sim.byId(w, sheet.person), at = whereIs(w, p), spot = at.hidden ? PLACES[at.place] : at;
     if (document.body.dataset.tab !== 'harita' && !wide.matches) document.body.dataset.tab = 'harita';
@@ -247,6 +363,11 @@ document.addEventListener('click', e => {
   if (!b) return;
   const d = b.dataset;
   if (d.act) ACTIONS[d.act]();
+  else if (d.talk) beginTalk(Number(d.talk));
+  else if (d.opt) pickOption(Number(d.opt));
+  else if (d.ear) beginEar(d.ear);
+  else if (d.buy) { if (talk.buyVacant(w, d.buy)) toast('Dükkân artık senin. Hayırlı olsun!'); save(); refresh(); }
+  else if (d.order) { w.player.order = d.order; save(); refresh(); }
   else if (d.person) openSheet({ person: Number(d.person) });
   else if (d.place) openSheet({ place: d.place });
   else if (d.issue) { issue = Number(d.issue); refresh(); $('#panel').scrollTop = 0; }
@@ -257,11 +378,12 @@ dialog.addEventListener('cancel', e => { if (dialog.dataset.locked === '1') e.pr
 dialog.addEventListener('close', () => { if (!w) showCreate(false); });
 dialog.addEventListener('submit', e => {
   e.preventDefault();
+  if (e.target.id === 'join-form') return join();
   const name = $('#name').value.trim();
   if (!name) return;
   dialog.dataset.locked = '';
   start(sim.createWorld(name, (Math.random() * 2 ** 31) | 0));
-  dialog.close();
+  showJoin();
 });
 $('#import-file').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = '';

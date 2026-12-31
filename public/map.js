@@ -1,5 +1,5 @@
 // Kasaba haritası: durağan zemin önbellekte, kişiler ve ışık her karede çizilir.
-import { LAYOUT, KINDS, hash, schedule, seasonOf, isMarketDay, isAdult, relOf } from './sim.js';
+import { LAYOUT, KINDS, hash, schedule, seasonOf, isMarketDay, isAdult, relOf, byId } from './sim.js';
 
 export const W = 1000, H = 1130;
 const STREETS = [262, 492, 722, 952];
@@ -60,6 +60,9 @@ function spot(place, p) {
 
 // Kişinin o andaki yeri; evdeyse hidden
 export function whereIs(w, p) {
+  // Oyuncu, konuştuğu kişinin yanında biraz oyalanır
+  const near = p.id === w.me && w.player.near, host = near && near.d === w.day && w.clock < near.t && byId(w, near.id);
+  if (host) { const at = whereIs(w, host); return { ...at, x: at.x + 17, y: at.y + 1 }; }
   const h = w.clock, plan = schedule(w, p);
   let i = plan.length - 1;
   while (i > 0 && plan[i][0] > h) i--;
@@ -407,9 +410,10 @@ export class TownMap {
         const [t, c] = r.s === 'es' || r.s === 'sevgili' ? ['♥', '#d8432e'] : r.v < -25 ? ['!', '#c0392b'] : r.v > 40 ? ['♪', '#2f7f8f'] : ['…', '#555'];
         bubble(g, at.x + 9, at.y - 38, t, c);
       }
-      if (p.id === this.selected || z > 1.9) this.label(p.name, at.x, at.y + 13);
+      if (p.id === w.me) this.label('Sen', at.x, at.y + 13, '#c93f2a');
+      else if (p.id === this.selected || z > 1.9) this.label(p.name, at.x, at.y + 13);
     }
-    if (sel?.at.hidden) { const h = PLACES[sel.at.place]; this.label(`${sel.p.name} evde`, h.x, h.y + 14); }
+    if (sel?.at.hidden) { const h = PLACES[sel.at.place]; this.label(sel.p.id === w.me ? 'Evdesin' : `${sel.p.name} evde`, h.x, h.y + 14); }
   }
 
   glow(x, y, r, a) {
@@ -417,10 +421,10 @@ export class TownMap {
     gr.addColorStop(0, `rgba(255,200,110,${a})`); gr.addColorStop(1, 'rgba(255,200,110,0)');
     g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  label(text, x, y) {
+  label(text, x, y, color = 'rgba(20,30,34,.82)') {
     const g = this.g; g.font = '700 9.5px system-ui, sans-serif'; g.textAlign = 'center';
     const tw = g.measureText(text).width + 9;
-    box(g, 'rgba(20,30,34,.82)', x - tw / 2, y - 7, tw, 13, 4); g.fillStyle = '#fff'; g.fillText(text, x, y + 3);
+    box(g, color, x - tw / 2, y - 7, tw, 13, 4); g.fillStyle = '#fff'; g.fillText(text, x, y + 3);
   }
   precipitation(w, time) {
     const snow = w.weather === 'karli', rain = w.weather === 'yagmurlu' || w.weather === 'firtina';

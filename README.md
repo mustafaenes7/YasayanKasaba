@@ -11,3 +11,9 @@ Uygulama kapalıyken geçen süre bir sonraki açılışta hesaplanır, bu yüzd
 Kayıt biçimini bozan değişikliklerde `sim.js` içindeki `VERSION` artırılmalı ve eski kayıt dönüştürülmeli.
 
 Yayın: Render, New > Blueprint ile bu repo. Sonraki her push otomatik yayınlanır.
+
+## Oyuncu ve konuşmalar
+
+- `public/talk.js`: konuşma, kulak misafirliği, günlük iş ve dükkân devri. Cümleler kişinin parası, morali, ilişkileri ve hatıralarından kurulur; internet gerekmez.
+- Oyuncu `w.me` (kişi kimliği) ve `w.player` (hamle, talimat, karşılıklı hatıralar) alanlarında durur. Oyuncusuz eski kayıtlar olduğu gibi açılır.
+- `node test/denge-oyuncu.mjs`: rastgele ve iyi niyetli oyuncularla denge raporu.
